@@ -15,6 +15,7 @@ window.CONFIG = {
   // Google Sheet in the Projects folder. Columns: Project, Status, Progress, Next step, Due
   trackerSheet: "Project Tracker",
 
-  // Google Sheet in the Apps folder. Columns: Name, Link, What changed, Updated, Added
-  appsSheet: "App List"
+  // The app list. Paste a Google Sheet's link, or the name of a sheet in the Apps folder.
+  // The page finds the name and link columns by itself. Optional columns: Notes, Updated, Added.
+  appsSheet: "https://docs.google.com/spreadsheets/d/1riw4LLaV2GjueHPVLf32AKIvmWR4A1bh9xAibiPQ-io/edit?usp=sharing"
 };

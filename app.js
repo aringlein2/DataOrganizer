@@ -100,8 +100,52 @@
       const n = !p.pct.includes("%") && raw > 0 && raw <= 1 ? raw * 100 : raw;
       return { ...p, status: p.status || "On track", pct: Math.round(Math.min(100, Math.max(0, n))) };
     });
-  const toApps = (v) => table(v, { name: ["name", "app"], url: ["link", "url"], note: ["what changed", "notes", "description"], updated: ["updated"], added: ["added"] })
-    .map((a) => { const up = parseDate(a.updated), add = parseDate(a.added); return { name: a.name, note: a.note, url: webLink(a.url), updated: up || add, added: add }; });
+  // Reads an app list with any layout: finds the heading row, the link column and the name column by itself.
+  // Links can be typed out, attached to the text, or written without https://.
+  const asUrl = (t) => /^https?:\/\//i.test(t) ? webLink(t) : /^(?!.*@)[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}(:\d+)?([/?#]\S*)?$/i.test(t) ? webLink("https://" + t) : null;
+  const HEADS = {
+    url: /^(link|url|web ?link|website|web ?address|address|web ?page)s?$|\b(link|url)s?\b/i,
+    name: /^(apps?|application|name|title|tool|system|program|software|project)s?$|\b(app|application|tool)s?\b.*\bname\b|\bname\b/i,
+    note: /what changed|description|notes?$|purpose|what it does|details|comments?|summary/i,
+    updated: /updated|modified|last change|^date$/i, added: /added|created|launched/i
+  };
+  function readApps(sheet) {
+    const grid = (sheet.data?.[0]?.rowData || []).map((r) => (r.values || []).map((c) => {
+      const text = String(c.formattedValue ?? "").trim();
+      const linked = c.hyperlink || c.textFormatRuns?.map((x) => x.format?.link?.uri).find(Boolean) || c.chipRuns?.map((x) => x.chip?.richLinkProperties?.uri).find(Boolean);
+      return { text, url: (linked && webLink(linked)) || asUrl(text), typed: !!asUrl(text) };
+    })).filter((r) => r.some((c) => c.text));
+    let col = {}, first = 0;
+    for (let i = 0; i < Math.min(10, grid.length); i++) {
+      const found = {}, cells = grid[i];
+      if (cells.some((c) => c.url)) break; // already at the data
+      for (const k of ["url", "note", "updated", "added", "name"]) {
+        const at = cells.findIndex((c, j) => c.text && c.text.length < 40 && HEADS[k].test(c.text) && !Object.values(found).includes(j));
+        if (at >= 0) found[k] = at;
+      }
+      if (("name" in found || "url" in found) && cells.filter((c) => c.text).length > 1) { col = found; first = i + 1; break; }
+    }
+    const body = grid.slice(first), width = Math.max(0, ...body.map((r) => r.length));
+    const used = () => Object.values(col);
+    if (!("name" in col)) { // the first column that is mostly plain words
+      for (let j = 0; j < width; j++) if (!used().includes(j) && body.filter((r) => /[a-z]/i.test(r[j]?.text || "") && !r[j].typed).length > body.length / 3) { col.name = j; break; }
+    }
+    return body.map((r) => {
+      const at = (k) => (k in col ? r[col[k]] : null) || { text: "", url: null };
+      const url = at("url").url || at("name").url || r.find((c) => c.url)?.url || null;
+      const up = parseDate(at("updated").text), add = parseDate(at("added").text);
+      const name = at("name").text && !at("name").typed ? at("name").text : url ? new URL(url).host + new URL(url).pathname.replace(/\/$/, "") : at("name").text;
+      return { name, url, note: at("note").typed ? "" : at("note").text, updated: up || add, added: add };
+    }).filter((a) => a.name);
+  }
+  const CELLS = "sheets(properties(sheetId,title,hidden),data(rowData(values(formattedValue,hyperlink,textFormatRuns(format(link(uri))),chipRuns(chip(richLinkProperties(uri)))))))";
+  async function appsFrom(id, gid) {
+    const all = (await api(`https://sheets.googleapis.com/v4/spreadsheets/${id}?includeGridData=true&fields=${encodeURIComponent(CELLS)}`)).sheets;
+    if (gid) return readApps(all.find((t) => String(t.properties.sheetId) === gid) || all[0]);
+    const lists = all.filter((t) => !t.properties.hidden).map(readApps);
+    return lists.find((l) => l.some((a) => a.url)) || lists[0] || []; // the first tab that has links in it
+  }
+  const appsLink = (C.appsSheet.match(/spreadsheets\/d\/([\w-]+)/) || [])[1], appsTab = (C.appsSheet.match(/[#?&]gid=(\d+)/) || [])[1];
   const toFile = (f) => ({ id: f.id, name: f.name.replace(/\.(pptx?|docx?|xlsx?|pdf|csv)$/i, ""), note: f.description || "", url: webLink(f.webViewLink), thumb: webLink(f.thumbnailLink), updated: parseDate(f.modifiedTime), added: parseDate(f.createdTime) });
 
   async function load() {
@@ -112,10 +156,18 @@
       ...C.categories.map(async (name) => {
         const dir = top.find((f) => f.mimeType === FOLDER && same(f.name, name));
         out.cats[name] = [];
-        if (!dir) { if (top.length) problems.push(`There is no folder named "${name}" yet.`); return; }
-        const files = await allFiles(dir.id), list = files.find(isSheet(C.appsSheet));
-        const items = files.map(toFile).filter((f) => !same(f.name, C.appsSheet)); // an Excel copy of the list isn't an app
-        if (list) items.push(...toApps(await rows(list)));
+        const mine = name === "Apps";
+        if (!dir && !(mine && appsLink)) { if (top.length) problems.push(`There is no folder named "${name}" yet.`); return; }
+        const files = dir ? await allFiles(dir.id) : [];
+        const items = files.map(toFile).filter((f) => !(mine && (f.id === appsLink || same(f.name, "App List") || same(f.name, C.appsSheet)))); // the list itself isn't an app
+        const listId = mine ? appsLink || files.find(isSheet(C.appsSheet))?.id : null;
+        if (listId) {
+          try { items.push(...await appsFrom(listId, appsTab)); }
+          catch (e) {
+            if (e.status === 401) throw e;
+            problems.push(e.status === 403 || e.status === 404 ? "This Google account can't open the app list spreadsheet. It needs to be shared with you. (" + e.message + ")" : "The app list spreadsheet couldn't be read. " + e.message);
+          }
+        }
         out.cats[name] = items;
       }),
       (async () => {
@@ -249,7 +301,7 @@
       const kids = [thumb(f, name), el("span", "info", el("span", "n", f.name), f.note && el("span", "d", f.note)), when, f.url && el("span", "go", "Open")].filter(Boolean);
       return el("li", "", f.url ? link("row", f.url, ...kids) : el("span", "row", ...kids));
     };
-    return shell(name, list.length, ...(list.length ? [...groups].map(([k, fs]) => el("section", "", el("h3", "", k ? monthName(k) : "No date"), el("ul", "", ...fs.map(row)))) : [el("p", "none", "Nothing to show here.")]));
+    return shell(name, list.length, ...(list.length ? [...groups].map(([k, fs]) => el("section", "", k || groups.size > 1 ? el("h3", "", k ? monthName(k) : "No date listed") : null, el("ul", "", ...fs.map(row)))) : [el("p", "none", "Nothing to show here.")]));
   }
 
   function projects(findP) {
