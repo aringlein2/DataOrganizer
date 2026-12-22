@@ -124,6 +124,8 @@
         if (at >= 0) found[k] = at;
       }
       if (("name" in found || "url" in found) && cells.filter((c) => c.text).length > 1) { col = found; first = i + 1; break; }
+      const dates = found.updated ?? found.added;
+      if (dates > 0 && parseDate(grid[i + 1]?.[dates]?.text)) { col = found; first = i + 1; break; }
     }
     const body = grid.slice(first), width = Math.max(0, ...body.map((r) => r.length));
     const used = () => Object.values(col);
@@ -159,15 +161,20 @@
         const mine = name === "Apps";
         if (!dir && !(mine && appsLink)) { if (top.length) problems.push(`There is no folder named "${name}" yet.`); return; }
         const files = dir ? await allFiles(dir.id) : [];
-        const items = files.map(toFile).filter((f) => !(mine && (f.id === appsLink || same(f.name, "App List") || same(f.name, C.appsSheet)))); // the list itself isn't an app
-        const listId = mine ? appsLink || files.find(isSheet(C.appsSheet))?.id : null;
-        if (listId) {
-          try { items.push(...await appsFrom(listId, appsTab)); }
-          catch (e) {
-            if (e.status === 401) throw e;
-            problems.push(e.status === 403 || e.status === 404 ? "This Google account can't open the app list spreadsheet. It needs to be shared with you. (" + e.message + ")" : "The app list spreadsheet couldn't be read. " + e.message);
-          }
+        // The app list can be the linked sheet or one in the Apps folder. The list itself is never shown as an app.
+        const isList = (f) => mine && (f.id === appsLink || [C.appsSheet, "App List", "Apps"].some((n) => same(f.name.replace(/\.xlsx?$/i, ""), n)));
+        const items = files.filter((f) => !isList(f)).map(toFile);
+        const lists = mine ? [...new Set([appsLink, ...files.filter((f) => isList(f) && f.mimeType === SHEET).map((f) => f.id)])].filter(Boolean) : [];
+        let failed = null, found = [];
+        for (const id of lists) {
+          try { found = await appsFrom(id, id === appsLink ? appsTab : null); if (found.length) break; }
+          catch (e) { if (e.status === 401) throw e; failed = failed || e; }
         }
+        items.push(...found);
+        if (mine && !found.length) problems.push(!lists.length ? "There is no app list spreadsheet yet."
+          : !failed ? "The app list spreadsheet opened, but no apps were found in it."
+          : failed.status === 403 || failed.status === 404 ? "The app list spreadsheet couldn't be opened with this Google account. (" + failed.message + ")"
+          : "The app list spreadsheet couldn't be read. " + failed.message);
         out.cats[name] = items;
       }),
       (async () => {
