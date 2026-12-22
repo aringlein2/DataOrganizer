@@ -8,7 +8,7 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%236d57b0'/%3E%3Cpath d='M9 10h14M9 16h14M9 22h9' stroke='white' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;600;700;800&display=swap">
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=4">
 </head>
 <body>
 <header class="wrap top">
@@ -25,8 +25,12 @@
   <div id="months" class="months" role="group" aria-label="Month" hidden></div>
   <div id="view"></div>
 </main>
-<script src="config.js"></script>
-<script src="sample.js"></script>
-<script src="app.js"></script>
+<script>
+// Adding the time to each address stops browsers from running an old saved copy after an update.
+for (const f of ["config.js", "sample.js", "app.js"]) {
+  const s = document.createElement("script");
+  s.src = f + "?t=" + Math.floor(Date.now() / 60000); s.async = false; document.body.append(s);
+}
+</script>
 </body>
 </html>

@@ -88,18 +88,27 @@
     return (await api(base + "/values/" + encodeURIComponent("'" + tab.replace(/'/g, "''") + "'"))).values || [];
   };
 
-  // Turns sheet rows into objects, matching columns by heading so their order doesn't matter.
-  function table(values, want) {
-    const head = (values[0] || []).map((h) => String(h).trim().toLowerCase());
-    const at = Object.entries(want).map(([k, names]) => [k, head.findIndex((h) => names.includes(h))]);
-    return values.slice(1).map((r) => Object.fromEntries(at.map(([k, i]) => [k, i < 0 ? "" : String(r[i] ?? "").trim()]))).filter((r) => r.name);
+  // Reads the project sheet by its headings, wherever they start and whatever order they're in.
+  const PROJECT_HEADS = {
+    name: /^(projects?|name|title)$/i, status: /^(status|stage|state)$/i, pct: /progress|percent|complete|^%/i,
+    note: /next|notes?$|description|details/i, due: /due|timeline|deadline|eta|target|when|date/i
+  };
+  function readProjects(values) {
+    const cells = values.map((r) => r.map((c) => String(c ?? "").trim()));
+    const top = cells.slice(0, 15).findIndex((r) => r.some((c) => PROJECT_HEADS.name.test(c)) && r.filter(Boolean).length > 1);
+    if (top < 0) return { list: [], heads: {} };
+    const at = {}, heads = {};
+    for (const k in PROJECT_HEADS) {
+      const i = cells[top].findIndex((c, n) => c && PROJECT_HEADS[k].test(c) && !Object.values(at).includes(n));
+      if (i >= 0) { at[k] = i; heads[k] = cells[top][i]; }
+    }
+    const list = cells.slice(top + 1).map((r) => {
+      const get = (k) => (k in at ? r[at[k]] || "" : ""), raw = parseFloat(get("pct"));
+      const pct = isNaN(raw) ? null : Math.round(Math.min(100, Math.max(0, !get("pct").includes("%") && raw <= 1 ? raw * 100 : raw)));
+      return { name: get("name"), status: get("status"), pct, note: get("note"), due: get("due") };
+    }).filter((p) => p.name);
+    return { list, heads };
   }
-  const toProjects = (v) => table(v, { name: ["project", "name"], status: ["status"], pct: ["progress", "% done", "percent"], note: ["next step", "next steps", "next"], due: ["due", "due date"] })
-    .map((p) => {
-      const raw = parseFloat(p.pct) || 0;
-      const n = !p.pct.includes("%") && raw > 0 && raw <= 1 ? raw * 100 : raw;
-      return { ...p, status: p.status || "On track", pct: Math.round(Math.min(100, Math.max(0, n))) };
-    });
   // Reads an app list with any layout: finds the heading row, the link column and the name column by itself.
   // Links can be typed out, attached to the text, or written without https://.
   const asUrl = (t) => /^https?:\/\//i.test(t) ? webLink(t) : /^(?!.*@)[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}(:\d+)?([/?#]\S*)?$/i.test(t) ? webLink("https://" + t) : null;
@@ -152,7 +161,7 @@
 
   async function load() {
     const top = await children(rootId), problems = [], isSheet = (n) => (f) => f.mimeType === SHEET && same(f.name, n);
-    const out = { cats: {}, projects: [], tracker: null };
+    const out = { cats: {}, projects: [], heads: {}, tracker: null };
     if (!top.length) problems.push("The main folder looks empty. Check that it is shared with this Google account and that the folder link in config.js is right.");
     await Promise.all([
       ...C.categories.map(async (name) => {
@@ -180,9 +189,15 @@
       (async () => {
         // The tracker can sit in the Projects folder or directly in the main folder.
         const dir = top.find((f) => f.mimeType === FOLDER && same(f.name, "Projects"));
-        const t = (dir ? await children(dir.id) : []).concat(top).find(isSheet(C.trackerSheet));
-        if (!t) { if (top.length) problems.push(`There is no Google Sheet named "${C.trackerSheet}" in the Projects folder yet.`); return; }
-        out.tracker = webLink(t.webViewLink); out.projects = toProjects(await rows(t));
+        const inside = dir ? await children(dir.id) : [], named = (list) => [C.trackerSheet, "Projects"].map((n) => list.find(isSheet(n))).find(Boolean);
+        const t = named(inside) || inside.find((f) => f.mimeType === SHEET) || named(top);
+        if (!t) { if (top.length) problems.push("There is no project spreadsheet in the Projects folder yet."); return; }
+        out.tracker = webLink(t.webViewLink);
+        try {
+          const read = readProjects(await rows(t));
+          out.projects = read.list; out.heads = read.heads;
+          if (!read.list.length) problems.push(`No projects were found in "${t.name}". It needs a heading row with Name and Status.`);
+        } catch (e) { if (e.status === 401) throw e; problems.push("The project spreadsheet couldn't be read. " + e.message); }
       })()
     ]);
     return { ...out, problems };
@@ -191,7 +206,8 @@
   function sample() {
     const ago = (n) => new Date(Date.now() - n * 864e5), cats = {};
     for (const c of C.categories) cats[c] = (window.SAMPLE[c] || []).map(([name, note, u, a]) => ({ name, note, url: null, updated: ago(u), added: ago(a) }));
-    return { cats, projects: toProjects(window.SAMPLE.tracker), tracker: null, problems: ["These are sample files. Add your Google details to config.js to show the real ones."] };
+    const read = readProjects(window.SAMPLE.tracker);
+    return { cats, projects: read.list, heads: read.heads, tracker: null, problems: ["These are sample files. Add your Google details to config.js to show the real ones."] };
   }
 
   async function start() {
@@ -241,7 +257,7 @@
   /* ---------- drawing the page ---------- */
   const paint = (n, look) => { ["--c", "--f", "--t", "--s"].forEach((v, i) => n.style.setProperty(v, look[i])); return n; };
   const lookOf = (name) => name === "Projects" ? PURPLE : LOOK[C.categories.indexOf(name) % LOOK.length];
-  const isNext = (p) => /up next|not started|planned/i.test(p.status), isDone = (p) => /done|complete/i.test(p.status);
+  const isNext = (p) => /up next|not started|planned/i.test(p.status), isDone = (p) => /^(done|completed?|finished)/i.test(p.status), isReady = (p) => /^(ready|live|launched)/i.test(p.status);
   const bar = (pct) => { const i = el("i"); i.style.width = pct + "%"; const b = el("span", "bar", i); b.setAttribute("aria-hidden", "true"); return b; };
   const heading = (n, name) => el("h2", "", el("b", "", String(n)), name);
 
@@ -249,9 +265,10 @@
     const q = $("q").value.trim().toLowerCase();
     const hit = (...t) => !q || t.join(" ").toLowerCase().includes(q);
     const files = Object.values(data.cats).flat();
-    const active = data.projects.filter((p) => !isNext(p) && !isDone(p));
+    const active = data.projects.filter((p) => !isNext(p) && !isDone(p)).sort((a, b) => isReady(b) - isReady(a));
+    const ready = active.filter(isReady).length;
     const fresh = files.filter((f) => f.badge).length;
-    $("summary").textContent = `${files.length} files from ${C.sender}, ${fresh} new or updated since ${day(since)}. ${active.length} projects in progress.`;
+    $("summary").textContent = `${files.length} files from ${C.sender}, ${fresh} new or updated since ${day(since)}. ${active.length - ready} projects in progress${ready ? `, ${ready} ready` : ""}.`;
 
     const here = [...C.categories, "Projects"].find((n) => "#" + slug(n) === location.hash);
     const keys = [...new Set(files.filter((f) => f.updated).map((f) => monthKey(f.updated)))].sort((a, b) => b - a).slice(0, 12);
@@ -282,7 +299,7 @@
           return el("li", "", f.url ? link("line", f.url, ...kids) : el("span", "line", ...kids));
         }));
       }),
-      col("Projects", active.length, active.map((p) => el("li", "", link("line", "#projects", el("span", "n", p.name, bar(p.pct)), el("span", "tag hot", p.pct + "%"))))));
+      col("Projects", active.length, active.map((p) => el("li", "", link("line", "#projects", el("span", "n", p.name, p.pct === null ? el("span", "sub", [p.status, p.due].filter(Boolean).join(", ")) : bar(p.pct)), p.pct === null ? null : el("span", "tag hot", p.pct + "%"))))));
   }
 
   function shell(name, count, ...body) {
@@ -312,16 +329,22 @@
   }
 
   function projects(findP) {
-    const all = findP(data.projects), on = all.filter((p) => !isNext(p) && !isDone(p));
-    const tone = (s) => /wait|you/i.test(s) ? " wait" : /behind|late|stuck|risk|blocked/i.test(s) ? " bad" : /track|done|complete/i.test(s) ? " good" : "";
+    const all = findP(data.projects), open = all.filter((p) => !isNext(p) && !isDone(p)), H = data.heads;
+    const tone = (s) => /wait/i.test(s) ? " wait" : /behind|late|stuck|risk|blocked/i.test(s) ? " bad" : /track|done|complete|ready|live|launched/i.test(s) ? " good" : "";
     const cell = (tag, ...k) => el(tag, "", ...k);
+    // Only the columns the spreadsheet has, under its own headings.
+    const cols = [
+      ["name", 30, (p) => p.name], ["status", 20, (p) => p.status ? el("span", "st" + tone(p.status), p.status) : ""],
+      ["pct", 20, (p) => p.pct === null ? "" : el("span", "prog", bar(p.pct), p.pct + "%")], ["note", 34, (p) => p.note], ["due", 22, (p) => p.due]
+    ].filter(([k]) => H[k]), wide = cols.reduce((n, c) => n + c[1], 0);
     const block = (title, list) => {
       if (!list.length) return null;
-      const head = cell("tr", ...[["Project", 22], ["Status", 16], ["Progress", 20], ["Next step", 30], ["Due", 12]].map(([t, w]) => { const th = cell("th", t); th.scope = "col"; th.style.width = w + "%"; return th; }));
-      const body = list.map((p) => { const th = cell("th", p.name); th.scope = "row"; return cell("tr", th, cell("td", el("span", "st" + tone(p.status), p.status)), cell("td", el("span", "prog", bar(p.pct), p.pct + "%")), cell("td", p.note), cell("td", p.due)); });
-      return el("section", "", el("h3", "", title), el("div", "scroll", cell("table", cell("thead", head), cell("tbody", ...body))));
+      const head = cell("tr", ...cols.map(([k, w]) => { const th = cell("th", H[k]); th.scope = "col"; th.style.width = (100 * w) / wide + "%"; return th; }));
+      const body = list.map((p) => cell("tr", ...cols.map(([k, , draw]) => { const c = cell(k === "name" ? "th" : "td", draw(p)); if (k === "name") c.scope = "row"; return c; })));
+      const t = cell("table", cell("thead", head), cell("tbody", ...body)); if (cols.length < 4) t.className = "slim";
+      return el("section", "", el("h3", "", title), el("div", "scroll", t));
     };
-    return shell("Projects", on.length, block("In progress", on), block("Up next", all.filter(isNext)), block("Done", all.filter(isDone)),
+    return shell("Projects", open.length, block("Ready", open.filter(isReady)), block("In progress", open.filter((p) => !isReady(p))), block("Up next", all.filter(isNext)), block("Done", all.filter(isDone)),
       !all.length ? el("p", "none", "Nothing to show here.") : null,
       data.tracker ? el("div", "foot", link("pill", data.tracker, "Open the spreadsheet")) : null);
   }

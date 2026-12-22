@@ -12,8 +12,9 @@ window.CONFIG = {
   // Subfolder names inside the main folder, in the order they appear on the page.
   categories: ["Apps", "Reports", "Decks", "Accounting"],
 
-  // Google Sheet in the Projects folder. Columns: Project, Status, Progress, Next step, Due
-  trackerSheet: "Project Tracker",
+  // Google Sheet in the Projects folder. Needs a heading row with Name and Status.
+  // Optional: Timeline or Due, Progress, Next step.
+  trackerSheet: "Projects",
 
   // The app list. Paste a Google Sheet's link, or the name of a sheet in the Apps folder.
   // The page finds the name and link columns by itself. Optional columns: Notes, Updated, Added.

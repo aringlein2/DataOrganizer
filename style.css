@@ -73,3 +73,5 @@ tbody th{font-size:18px;font-weight:600;color:#fff}
 .prog{display:flex;align-items:center;gap:12px;font-weight:600;font-variant-numeric:tabular-nums}
 .prog .bar{flex:1;height:8px;margin:0}
 .foot{padding:16px 12px 0}
+.sub{display:block;font-size:14px;font-weight:400;color:var(--s)}
+table.slim{min-width:0}
