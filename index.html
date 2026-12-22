@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Data Organizer</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%236d57b0'/%3E%3Cpath d='M9 10h14M9 16h14M9 22h9' stroke='white' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;600;700;800&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="wrap top">
+  <div class="lead"><h1 id="title">Data Organizer</h1><p id="summary"></p></div>
+  <div class="find" id="find" hidden><label for="q">Find a file or project</label><input id="q" type="search" placeholder="Type part of a name" autocomplete="off"></div>
+</header>
+<main class="wrap">
+  <p id="notice" class="notice" role="status" hidden></p>
+  <div id="signin" class="signin" hidden>
+    <h2>Sign in to see your files</h2>
+    <p>Use the Google account the folder was shared with. This page can only read files. It can't change or delete anything.</p>
+    <button id="signinBtn" class="primary" type="button">Sign in with Google</button>
+  </div>
+  <div id="months" class="months" role="group" aria-label="Month" hidden></div>
+  <div id="view"></div>
+</main>
+<script src="config.js"></script>
+<script src="sample.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
