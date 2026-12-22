@@ -74,4 +74,4 @@ tbody th{font-size:18px;font-weight:600;color:#fff}
 .prog .bar{flex:1;height:8px;margin:0}
 .foot{padding:16px 12px 0}
 .sub{display:block;font-size:14px;font-weight:400;color:var(--s)}
-table.slim{min-width:0}
+table.slim{min-width:440px}
